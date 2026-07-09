@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Игра: Стрельба по квадратам и бомбам</title>
+    <style>
+        /* --- БАЗОВЫЕ СТИЛИ --- */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        /* --- ИНТЕРФЕЙС --- */
+        #ui-board {
+            position: absolute;
+            top: 20px;
+            right: 30px;
+            font-size: 24px;
+            font-weight: bold;
+            z-index: 20;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+            text-align: right;
+        }
+        .text-coins { color: #ffeb3b; margin-bottom: 10px; }
+        .text-lives { color: #F44336; }
+
+        /* Экран окончания игры */
+        #game-over-screen {
+            display: none; /* Скрыт по умолчанию */
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            color: #F44336;
+            font-size: 80px;
+            font-weight: 900;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            text-transform: uppercase;
+            letter-spacing: 5px;
+        }
+
+        /* --- ЦЕЛИ (КВАДРАТЫ И БОМБЫ) --- */
+        .target {
+            position: absolute;
+            left: 0;
+            will-change: transform;
+            transition: opacity 0.1s;
+        }
+
+        /* Квадраты */
+        .square {
+            width: 50px;
+            height: 50px;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+        }
+        #square-1 { background-color: #4CAF50; top: 50px; } 
+        #square-2 { background-color: #2196F3; top: 110px; } 
+        #square-3 { background-color: #F44336; top: 170px; } 
+
+        /* Бомба (в 2 раза больше, 100x100) */
+        .bomb {
+            width: 100px;
+            height: 100px;
+            background-color: #111;
+            border: 3px solid #F44336;
+            border-radius: 50%; /* Сделал её круглой для отличия */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 40px; /* Размер эмодзи внутри */
+            box-shadow: 0 0 15px rgba(244, 67, 54, 0.5);
+        }
+        #bomb-1 { top: 240px; }
+
+        /* --- ПУШКА --- */
+        #cannon {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80px;
+            height: 80px;
+            display: flex;
+            justify-content: center;
+            align-items: flex-end;
+            z-index: 10;
+        }
+
+        #barrel {
+            width: 20px;
+            height: 70px;
+            background-color: #888;
+            position: absolute;
+            bottom: 25px;
+            transform-origin: bottom center;
+            border-radius: 4px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+        }
+
+        #base {
+            width: 80px;
+            height: 40px;
+            background-color: #555;
+            border-radius: 40px 40px 0 0;
+            position: absolute;
+            bottom: 0;
+            border-bottom: 5px solid #333;
+        }
+
+        /* --- СНАРЯДЫ --- */
+        .bullet {
+            width: 10px;
+            height: 10px;
+            background-color: #ffeb3b;
+            border-radius: 50%;
+            position: absolute;
+            z-index: 5;
+            box-shadow: 0 0 8px #ffeb3b;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-board">
+        <div class="text-coins">Монеты: <span id="score-value">0</span></div>
+        <div class="text-lives">Жизни: <span id="lives-value">5</span></div>
+    </div>
+
+    <div id="game-over-screen">GAME OVER</div>
+
+    <div id="square-1" class="target square"></div>
+    <div id="square-2" class="target square"></div>
+    <div id="square-3" class="target square"></div>
+    <div id="bomb-1" class="target bomb">💣</div>
+
+    <div id="cannon">
+        <div id="barrel"></div>
+        <div id="base"></div>
+    </div>
+
+    <script>
+        // --- СОСТОЯНИЕ ИГРЫ ---
+        let coins = 0;
+        let lives = 5;
+        let isGameOver = false;
+
+        const scoreValueEl = document.getElementById('score-value');
+        const livesValueEl = document.getElementById('lives-value');
+        const gameOverScreen = document.getElementById('game-over-screen');
+
+        // --- БАЗА ДАННЫХ ЦЕЛЕЙ ---
+        const squares = [
+            { el: document.getElementById('square-1'), x: 0, speed: 2,   size: 50, reward: 10 },
+            { el: document.getElementById('square-2'), x: 0, speed: 3.5, size: 50, reward: 20 },
+            { el: document.getElementById('square-3'), x: 0, speed: 6,   size: 50, reward: 50 }
+        ];
+
+        const bombs = [
+            { el: document.getElementById('bomb-1'), x: window.innerWidth - 100, speed: -4, size: 100 } // Бомба двигается в другую сторону
+        ];
+
+        // --- АНИМАЦИЯ ЦЕЛЕЙ (Квадраты + Бомбы) ---
+        function animateTargets() {
+            if (isGameOver) return; // Останавливаем анимацию, если игра окончена
+
+            // Двигаем квадраты
+            squares.forEach(sq => {
+                const rightWall = window.innerWidth - sq.size;
+                sq.x += sq.speed;
+                if (sq.x >= rightWall) { sq.x = rightWall; sq.speed = -sq.speed; } 
+                else if (sq.x <= 0) { sq.x = 0; sq.speed = -sq.speed; }
+                sq.el.style.transform = `translateX(${sq.x}px)`;
+            });
+
+            // Двигаем бомбы
+            bombs.forEach(bomb => {
+                const rightWall = window.innerWidth - bomb.size;
+                bomb.x += bomb.speed;
+                if (bomb.x >= rightWall) { bomb.x = rightWall; bomb.speed = -bomb.speed; } 
+                else if (bomb.x <= 0) { bomb.x = 0; bomb.speed = -bomb.speed; }
+                bomb.el.style.transform = `translateX(${bomb.x}px)`;
+            });
+
+            requestAnimationFrame(animateTargets);
+        }
+        requestAnimationFrame(animateTargets);
+
+        // --- ЛОГИКА ПУШКИ ---
+        const cannon = document.getElementById('cannon');
+        const barrel = document.getElementById('barrel');
+        let currentAngle = 0;
+
+        document.addEventListener('mousemove', (event) => {
+            if (isGameOver) return; // Не крутим пушку при Game Over
+
+            const cannonRect = cannon.getBoundingClientRect();
+            const pivotX = cannonRect.left + (cannonRect.width / 2);
+            const pivotY = cannonRect.bottom - 20;
+
+            const dx = event.clientX - pivotX;
+            const dy = event.clientY - pivotY;
+
+            currentAngle = Math.atan2(dy, dx) * (180 / Math.PI) + 90;
+            if (currentAngle > 85) currentAngle = 85;
+            if (currentAngle < -85) currentAngle = -85;
+
+            barrel.style.transform = `rotate(${currentAngle}deg)`;
+        });
+
+        // --- СТРЕЛЬБА ---
+        const bullets = [];
+        const bulletSpeed = 12;
+        let lastShotTime = 0;
+        const reloadTime = 1000; 
+
+        document.addEventListener('keydown', (event) => {
+            if (isGameOver) return; // Нельзя стрелять при Game Over
+
+            if (event.code === 'Space') {
+                const currentTime = Date.now();
+                if (currentTime - lastShotTime >= reloadTime) {
+                    shoot();
+                    lastShotTime = currentTime;
+                }
+            }
+        });
+
+        function shoot() {
+            const cannonRect = cannon.getBoundingClientRect();
+            const startX = cannonRect.left + (cannonRect.width / 2);
+            const startY = cannonRect.bottom - 60; 
+
+            const bulletEl = document.createElement('div');
+            bulletEl.className = 'bullet';
+            document.body.appendChild(bulletEl);
+
+            const angleRad = (currentAngle - 90) * (Math.PI / 180); 
+
+            bullets.push({
+                el: bulletEl, x: startX, y: startY,
+                vx: Math.cos(angleRad) * bulletSpeed,
+                vy: Math.sin(angleRad) * bulletSpeed
+            });
+        }
+
+        // --- ПОЛЕТ И ПОПАДАНИЯ ---
+        function animateBullets() {
+            if (isGameOver) return; // Останавливаем пули
+
+            const screenWidth = window.innerWidth;
+            const screenHeight = window.innerHeight;
+
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.x += b.vx;
+                b.y += b.vy;
+
+                b.el.style.left = b.x + 'px';
+                b.el.style.top = b.y + 'px';
+
+                let hit = false;
+
+                // 1. Проверяем попадание по квадратам
+                for (let j = 0; j < squares.length; j++) {
+                    const sq = squares[j];
+                    const sqY = sq.el.offsetTop; 
+
+                    if (b.x < sq.x + sq.size && b.x + 10 > sq.x && b.y < sqY + sq.size && b.y + 10 > sqY) {
+                        hit = true;
+                        coins += sq.reward;
+                        scoreValueEl.innerText = coins;
+                        respawnTarget(sq);
+                        break; 
+                    }
+                }
+
+                // 2. Проверяем попадание по БОМБАМ (если еще не попали в квадрат)
+                if (!hit) {
+                    for (let j = 0; j < bombs.length; j++) {
+                        const bomb = bombs[j];
+                        const bombY = bomb.el.offsetTop; 
+
+                        if (b.x < bomb.x + bomb.size && b.x + 10 > bomb.x && b.y < bombY + bomb.size && b.y + 10 > bombY) {
+                            hit = true;
+                            
+                            // ОТНИМАЕМ ЖИЗНЬ
+                            lives--;
+                            livesValueEl.innerText = lives;
+
+                            // Красная вспышка бомбы
+                            bomb.el.style.backgroundColor = 'red';
+                            setTimeout(() => { bomb.el.style.backgroundColor = '#111'; }, 200);
+
+                            respawnTarget(bomb);
+
+                            // ПРОВЕРКА НА GAME OVER
+                            if (lives <= 0) {
+                                triggerGameOver();
+                            }
+                            break; 
+                        }
+                    }
+                }
+
+                // Удаляем снаряд
+                if (hit || b.x < 0 || b.x > screenWidth || b.y < 0 || b.y > screenHeight) {
+                    b.el.remove();
+                    bullets.splice(i, 1);
+                }
+            }
+            requestAnimationFrame(animateBullets);
+        }
+        requestAnimationFrame(animateBullets);
+
+        // --- ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ---
+        
+        // Респавн цели (прячем, переносим в начало, показываем)
+        function respawnTarget(target) {
+            target.el.style.opacity = 0;
+            setTimeout(() => { target.el.style.opacity = 1; }, 150);
+            target.x = 0;
+            target.speed = Math.abs(target.speed); // Всегда двигаем вправо после респавна
+        }
+
+        // Конец игры
+        function triggerGameOver() {
+            isGameOver = true;
+            gameOverScreen.style.display = 'flex'; // Показываем черный экран
+
+            // Ждем 3 секунды и перезапускаем игру
+            setTimeout(restartGame, 3000);
+        }
+
+        // Перезапуск игры
+        function restartGame() {
+            // Сбрасываем статистику
+            lives = 5;
+            coins = 0;
+            livesValueEl.innerText = lives;
+            scoreValueEl.innerText = coins;
+
+            // Убираем экран Game Over
+            gameOverScreen.style.display = 'none';
+
+            // Удаляем все снаряды с экрана
+            bullets.forEach(b => b.el.remove());
+            bullets.length = 0; 
+
+            // Снимаем паузу
+            isGameOver = false;
+
+            // Запускаем игровые циклы заново
+            requestAnimationFrame(animateTargets);
+            requestAnimationFrame(animateBullets);
+        }
+
+    </script>
+</body>
+</html>
